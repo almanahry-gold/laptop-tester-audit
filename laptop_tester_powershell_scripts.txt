@@ -1,0 +1,130 @@
+Exact PowerShell that LaptopTester.exe builds into itself.
+Every one is passed to: powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand <base64 utf-16-le>
+Prefix (PRE) added to each: [Console]::OutputEncoding=[Text.Encoding]::UTF8;$ProgressPreference='SilentlyContinue';$ErrorActionPreference='SilentlyContinue';
+For the JSON ones, run_ps wraps it as: $out=@(& {<script>}); if($out.Count -eq 0){'[]'}else{ConvertTo-Json -InputObject $out -Compress -Depth 4}
+
+==============================================================================
+### script 1 of 10
+==============================================================================
+$cs = Get-CimInstance Win32_ComputerSystem
+$bios = Get-CimInstance Win32_BIOS
+$bb = Get-CimInstance Win32_BaseBoard
+$os = Get-CimInstance Win32_OperatingSystem
+$cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+$ram = @(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { [pscustomobject]@{Slot=[string]$_.DeviceLocator;GB=[math]::Round($_.Capacity/1GB,1);Speed=$_.Speed;Maker=[string]$_.Manufacturer;Part=([string]$_.PartNumber).Trim();Type=$_.SMBIOSMemoryType} })
+$gpu = @(Get-CimInstance Win32_VideoController | ForEach-Object { [pscustomobject]@{Name=$_.Name;Driver=$_.DriverVersion} })
+$disks = @(Get-CimInstance Win32_DiskDrive | ForEach-Object { [pscustomobject]@{Model=$_.Model;GB=[math]::Round($_.Size/1GB,1);Iface=[string]$_.InterfaceType;Serial=([string]$_.SerialNumber).Trim()} })
+$net = @(Get-NetAdapter -Physical | ForEach-Object { [pscustomobject]@{Name=$_.Name;Desc=$_.InterfaceDescription;Mac=[string]$_.MacAddress;Status=[string]$_.Status} })
+[pscustomobject]@{
+ Maker=$cs.Manufacturer; Model=$cs.Model; Name=$cs.Name; SysType=$cs.SystemType
+ RamGB=[math]::Round($cs.TotalPhysicalMemory/1GB,1)
+ Serial=$bios.SerialNumber; Bios=$bios.SMBIOSBIOSVersion; BiosMaker=$bios.Manufacturer
+ BiosDate=$(if($bios.ReleaseDate){$bios.ReleaseDate.ToString('yyyy-MM-dd')})
+ Board=("$($bb.Manufacturer) $($bb.Product)").Trim(); BoardSerial=$bb.SerialNumber
+ Os=$os.Caption; OsVer=("$($os.Version) (build $($os.BuildNumber))"); Arch=$os.OSArchitecture
+ Install=$(if($os.InstallDate){$os.InstallDate.ToString('yyyy-MM-dd')})
+ Boot=$(if($os.LastBootUpTime){$os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm')})
+ Cpu=([string]$cpu.Name).Trim(); Cores=$cpu.NumberOfCores; Threads=$cpu.NumberOfLogicalProcessors; MHz=$cpu.MaxClockSpeed
+ Ram=$ram; Gpu=$gpu; Disks=$disks; Net=$net
+}
+
+==============================================================================
+### script 2 of 10
+==============================================================================
+$b = Get-CimInstance Win32_Battery | Select-Object -First 1
+$s = Get-CimInstance -Namespace root\wmi BatteryStaticData | Select-Object -First 1
+$f = Get-CimInstance -Namespace root\wmi BatteryFullChargedCapacity | Select-Object -First 1
+$c = Get-CimInstance -Namespace root\wmi BatteryCycleCount | Select-Object -First 1
+$l = Get-CimInstance -Namespace root\wmi BatteryStatus | Select-Object -First 1
+[pscustomobject]@{
+ Present=[bool]($b -or $s); Name=$b.Name; Maker=$s.ManufactureName; Serial=$s.SerialNumber
+ Design=$s.DesignedCapacity; Full=$f.FullChargedCapacity; Cycles=$c.CycleCount
+ Percent=$b.EstimatedChargeRemaining; Code=$b.BatteryStatus; RunMin=$b.EstimatedRunTime
+ AC=$l.PowerOnline; Charging=$l.Charging; ChargeRate=$l.ChargeRate; DischargeRate=$l.DischargeRate
+}
+
+==============================================================================
+### script 3 of 10
+==============================================================================
+Get-CimInstance Win32_PointingDevice | ForEach-Object { [pscustomobject]@{Name=[string]$_.Name;Maker=[string]$_.Manufacturer;Type=[string]$_.HardwareType} }
+
+==============================================================================
+### script 4 of 10
+==============================================================================
+Get-PhysicalDisk | ForEach-Object {
+ $r = $_ | Get-StorageReliabilityCounter
+ [pscustomobject]@{Name=$_.FriendlyName;Type=[string]$_.MediaType;Bus=[string]$_.BusType;
+  SizeGB=[math]::Round($_.Size/1GB,1);Health=[string]$_.HealthStatus;Wear=$r.Wear;
+  Hours=$r.PowerOnHours;Temp=$r.Temperature}
+}
+
+==============================================================================
+### script 5 of 10
+==============================================================================
+Get-PnpDevice -PresentOnly | Where-Object { $_.Class -in @('Camera','Image') } | ForEach-Object { [pscustomobject]@{Name=$_.FriendlyName;Status=[string]$_.Status} }
+
+==============================================================================
+### script 6 of 10
+==============================================================================
+function d($a){ -join ($a | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) }
+$cs = Get-CimInstance Win32_ComputerSystem
+$bios = Get-CimInstance Win32_BIOS
+$gpu = (Get-CimInstance Win32_VideoController | ForEach-Object { "$($_.Name) [$($_.CurrentHorizontalResolution)x$($_.CurrentVerticalResolution) @ $($_.CurrentRefreshRate)Hz]" }) -join ' | '
+$mons = @(Get-CimInstance -Namespace root\wmi WmiMonitorID)
+if ($mons.Count -eq 0) { $mons = @($null) }
+foreach ($m in $mons) {
+ [pscustomobject]@{
+  Laptop = ("$($cs.Manufacturer) $($cs.Model)").Trim()
+  BiosYear = $(if ($bios.ReleaseDate) { $bios.ReleaseDate.Year })
+  Gpu = $gpu
+  Panel = $(if ($m) { d $m.UserFriendlyName })
+  Maker = $(if ($m) { d $m.ManufacturerName })
+  Product = $(if ($m) { d $m.ProductCodeID })
+  Year = $(if ($m) { $m.YearOfManufacture })
+  Week = $(if ($m) { $m.WeekOfManufacture })
+ }
+}
+
+==============================================================================
+### script 7 of 10
+==============================================================================
+(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness | Select-Object -First 1).CurrentBrightness
+
+==============================================================================
+### script 8 of 10
+==============================================================================
+$cache=@{}
+while($true){
+ $l=@(Get-PnpDevice -PresentOnly | Where-Object {
+   ($_.InstanceId -like 'USB\VID*' -or $_.InstanceId -like 'USBSTOR\*') -and
+   $_.InstanceId -notmatch '&MI_' -and $_.FriendlyName -notmatch 'hub|xhci|host controller' } | ForEach-Object {
+   $id=$_.InstanceId
+   if(-not $cache.ContainsKey($id)){
+     $cache[$id]=[string](Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_LocationInfo').Data }
+   [pscustomobject]@{Id=$id;Name=[string]$_.FriendlyName;Class=[string]$_.Class;Loc=$cache[$id]}
+ })
+ [Console]::Out.WriteLine((ConvertTo-Json -InputObject $l -Compress))
+ [Console]::Out.Flush()
+ Start-Sleep -Milliseconds 1000
+}
+
+==============================================================================
+### script 9 of 10
+==============================================================================
+$f = Get-NetAdapter -Physical
+$f | Where-Object { $_.InterfaceDescription -match 'wi-?fi|wireless|802\.11|wlan' -or $_.PhysicalMediaType -match '802\.11' } | ForEach-Object {
+ [pscustomobject]@{Kind='WIFI';Name=$_.Name;Desc=$_.InterfaceDescription;Status=[string]$_.Status;Speed=[string]$_.LinkSpeed;Mac=[string]$_.MacAddress}
+}
+$f | Where-Object { $_.InterfaceDescription -match 'mobile broadband|wwan|lte|cellular|4g|5g' } | ForEach-Object {
+ [pscustomobject]@{Kind='WWAN';Name=$_.Name;Desc=$_.InterfaceDescription;Status=[string]$_.Status;Speed=[string]$_.LinkSpeed;Mac=[string]$_.MacAddress}
+}
+[pscustomobject]@{Kind='NETSH';Name='';Desc=(netsh wlan show interfaces | Out-String);Status='';Speed='';Mac=''}
+
+==============================================================================
+### script 10 of 10
+==============================================================================
+Get-NetAdapter -Physical | Where-Object {
+ $_.InterfaceDescription -notmatch 'wi-?fi|wireless|802\.11|wlan|bluetooth|mobile broadband|wwan|lte|cellular' -and
+ $_.PhysicalMediaType -notmatch '802\.11' } | ForEach-Object {
+ [pscustomobject]@{Name=$_.Name;Desc=$_.InterfaceDescription;Status=[string]$_.Status;Speed=[string]$_.LinkSpeed;Mac=[string]$_.MacAddress}
+}
